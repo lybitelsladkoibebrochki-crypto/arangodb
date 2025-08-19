@@ -1,4 +1,5 @@
 add_library(arango_tests_graph OBJECT
+        DBServerEdgeCursorTest.cpp
         ClusterTraverserCacheTest.cpp
         TraverserCacheTest.cpp
         GenericGraphProviderTest.cpp
@@ -21,6 +22,7 @@ target_link_libraries(arango_tests_graph
         PRIVATE
         arango_lightweight
         arango_tests_basics
+        gtest
         velocypack
         fmt)
 
@@ -29,6 +31,8 @@ add_executable(arangodbtests_graph
 
 target_link_libraries(arangodbtests_graph
         arango_tests_graph
+        arango_crashhandler_light
+        gtest_main
         arango_tests_basics)
 
 add_test(test_all_graphs arango_tests_graph)
