@@ -32,6 +32,7 @@
 #include "Aql/ExecutionNode/CalculationNode.h"
 #include "Aql/ExecutionNode/MaterializeRocksDBNode.h"
 #include "Aql/ExecutionNode/LimitNode.h"
+#include "Aql/ExecutionNode/FilterNode.h"
 #include "Aql/ExecutionNode/SortNode.h"
 #include "Aql/Optimizer.h"
 #include "Aql/OptimizerRules.h"
@@ -256,11 +257,21 @@ void arangodb::aql::useVectorIndexRule(Optimizer* opt,
 
     // check that enumerateColNode has both sort and limit
     auto* currentNode = enumerateCollectionNode->getFirstParent();
-    // skip over some calculation nodes
-    while (currentNode != nullptr &&
-           currentNode->getType() == EN::CALCULATION) {
+    const auto skipOverCalculationNodes = [&currentNode] {
+      while (currentNode != nullptr &&
+             currentNode->getType() == EN::CALCULATION) {
+        currentNode = currentNode->getFirstParent();
+      }
+    };
+    skipOverCalculationNodes();
+
+    // We tolerate post filtering
+    ExecutionNode* maybeFilterNode{nullptr};
+    if (currentNode != nullptr && currentNode->getType() == EN::FILTER) {
+      maybeFilterNode = currentNode;
       currentNode = currentNode->getFirstParent();
     }
+    skipOverCalculationNodes();
 
     if (currentNode == nullptr || currentNode->getType() != EN::SORT) {
       LOG_RULE << "DID NOT FIND SORT NODE, but instead "
@@ -319,11 +330,31 @@ void arangodb::aql::useVectorIndexRule(Optimizer* opt,
                                        approximatedAttributeExpression),
           inVariable);
 
+      // Remove filter node
+      // Take expression from CalculationNode and move it into
+      // EnumerateNearVectorNode
+      std::unique_ptr<Expression> filterExpression{nullptr};
+      if (maybeFilterNode) {
+        auto* maybeCalculationNode = maybeFilterNode->getFirstDependency();
+        // We always expect a calculationNode in this scenario
+        if (maybeCalculationNode == nullptr ||
+            maybeCalculationNode->getType() != EN::CALCULATION) {
+          continue;
+        }
+        auto const* calculationNode =
+            ExecutionNode::castTo<CalculationNode const*>(maybeCalculationNode);
+        TRI_ASSERT(calculationNode->expression() != nullptr);
+        filterExpression = calculationNode->expression()->clone(plan->getAst());
+
+        plan->unlinkNode(maybeFilterNode);
+        plan->unlinkNode(maybeCalculationNode);
+      }
       auto* enumerateNear = plan->createNode<EnumerateNearVectorNode>(
           plan.get(), plan->nextId(), inVariable, oldDocumentVariable,
           documentIdVariable, distanceVariable, limit, ascending,
           limitNode->offset(), std::move(searchParameters),
-          enumerateCollectionNode->collection(), index);
+          enumerateCollectionNode->collection(), index,
+          std::move(filterExpression));
 
       auto* materializer =
           plan->createNode<materialize::MaterializeRocksDBNode>(
