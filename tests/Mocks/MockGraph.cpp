@@ -170,34 +170,25 @@ template<>
 void MockGraph::prepareServer(MockDBServer& server) const {
   std::string db = "_system";
   auto vCol = server.createCollection(db, getVertexCollectionName(),
-                                      getVertexShardNameServerPairs(),
-                                      TRI_COL_TYPE_DOCUMENT);
-  for (auto const& [shard, servName] : _vertexShards) {
-    server.createShard(db, shard, *vCol);
-  }
-  auto eCol =
-      server.createCollection(db, getEdgeCollectionName(),
-                              getEdgeShardNameServerPairs(), TRI_COL_TYPE_EDGE);
+                                      {_vertexShard}, TRI_COL_TYPE_DOCUMENT);
+  server.createShard(db, _vertexShard.first, *vCol);
+  auto eCol = server.createCollection(db, getEdgeCollectionName(), {_edgeShard},
+                                      TRI_COL_TYPE_EDGE);
 
-  for (auto const& [shard, servName] : _edgeShards) {
-    server.createShard(db, shard, *eCol);
-  }
+  server.createShard(db, _edgeShard.first, *eCol);
 
   // NOTE: This only works on a single shard yet.
-  storeData(server.getSystemDatabase(), _vertexShards[0].first,
-            _edgeShards[0].first);
+  storeData(server.getSystemDatabase(), _vertexShard.first, _edgeShard.first);
 }
 
 template<>
 void MockGraph::prepareServer(MockCoordinator& server) const {
   std::string db = "_system";
   std::ignore = server.createCollection(db, getVertexCollectionName(),
-                                        getVertexShardNameServerPairs(),
-                                        TRI_COL_TYPE_DOCUMENT);
+                                        {_vertexShard}, TRI_COL_TYPE_DOCUMENT);
 
-  std::ignore =
-      server.createCollection(db, getEdgeCollectionName(),
-                              getEdgeShardNameServerPairs(), TRI_COL_TYPE_EDGE);
+  std::ignore = server.createCollection(db, getEdgeCollectionName(),
+                                        {_edgeShard}, TRI_COL_TYPE_EDGE);
 }
 
 template<>
@@ -229,12 +220,8 @@ MockGraph::simulateApi(
     // RestAqlHandler.cpp:230 builder.add(VPackValue(_vertexCollectionName));
     // builder.add(VPackValue(_edgeCollectionName));
     // appending collection shard ids
-    for (auto const& vShard : _vertexShards) {
-      builder.add(VPackValue(vShard.first));
-    }
-    for (auto const& eShard : _edgeShards) {
-      builder.add(VPackValue(eShard.first));
-    }
+    builder.add(VPackValue(_vertexShard.first));
+    builder.add(VPackValue(_edgeShard.first));
     builder.close();  // array READ
     builder.close();  // object lockInfo
 
@@ -262,21 +249,19 @@ MockGraph::simulateApi(
     builder.add(VPackValue("vertices"));
     builder.openObject();
 
-    for (auto const& vertexTuple : getVertexShardNameServerPairs()) {
-      builder.add(_vertexCollectionName, VPackValue(VPackValueType::Array));
-      builder.add(VPackValue(vertexTuple.first));  // shardID
-      builder.close();                             // inner array
-    }
+    builder.add(_vertexCollectionName, VPackValue(VPackValueType::Array));
+    builder.add(VPackValue(_vertexShard.first));  // shardID
+    builder.close();                              // inner array
 
     builder.close();  // vertices
 
     builder.add(VPackValue("edges"));
     builder.openArray();
-    for (auto const& edgeTuple : getEdgeShardNameServerPairs()) {
-      builder.openArray();
-      builder.add(VPackValue(edgeTuple.first));  // shardID
-      builder.close();                           // inner array
-    }
+
+    builder.openArray();
+    builder.add(VPackValue(_edgeShard.first));  // shardID
+    builder.close();                            // inner array
+
     builder.close();  // edges
     builder.close();  // shards
     builder.close();  // main container

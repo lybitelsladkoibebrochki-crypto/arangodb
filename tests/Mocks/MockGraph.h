@@ -151,15 +151,6 @@ class MockGraph {
   void storeEdgeData(TRI_vocbase_t& vocbase, std::string const& edgeShardName,
                      std::vector<EdgeDef> const& edgeData) const;
 
-  std::vector<std::pair<std::string, std::string>> const&
-  getVertexShardNameServerPairs() const {
-    return _vertexShards;
-  }
-  std::vector<std::pair<std::string, std::string>> const&
-  getEdgeShardNameServerPairs() const {
-    return _edgeShards;
-  }
-
  protected:
   std::vector<EdgeDef> _edges;
   std::unordered_set<VertexDef, hashVertexDef> _vertices;
@@ -168,10 +159,8 @@ class MockGraph {
   std::string _edgeCollectionName{"e"};
 
  private:
-  std::vector<std::pair<std::string, std::string>> _vertexShards{
-      {"s9870", "PRMR_0001"}};
-  std::vector<std::pair<std::string, std::string>> _edgeShards{
-      {"s9880", "PRMR_0001"}};
+  std::pair<std::string, std::string> _vertexShard{"s9870", "PRMR_0001"};
+  std::pair<std::string, std::string> _edgeShard{"s9880", "PRMR_0001"};
 };
 }  // namespace graph
 }  // namespace tests
