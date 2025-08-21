@@ -31,11 +31,14 @@
 #include "Basics/VelocyPackHelper.h"
 #include "Basics/fpconv.h"
 #include "Basics/StaticStrings.h"
+#include "Basics/SupervisedBuffer.h"
 #include "Containers/FlatHashMap.h"
 #include "Containers/FlatHashSet.h"
 #include "Transaction/Context.h"
 #include "Transaction/Helpers.h"
 #include "Transaction/Methods.h"
+
+#include "Logger/LogMacros.h"
 
 #include <velocypack/Builder.h>
 #include <velocypack/Collection.h>
@@ -44,12 +47,18 @@
 #include <velocypack/Slice.h>
 
 #include <vector>
+#include <Aql/ExecutorExpressionContext.h>
 
 using namespace arangodb;
 
 namespace arangodb::aql {
 
 namespace {
+
+// put it in a more generic place to be used elsewhere
+// cpp tests around this function, trying to create aql value from small number,
+// empty builder check if resource usage matches, makes sense to count twice
+// here bc of intermediate
 
 /// @brief extract attribute names from the arguments
 void extractKeys(containers::FlatHashSet<std::string>& names,
@@ -126,6 +135,12 @@ void unsetOrKeep(transaction::Methods* trx, VPackSlice const& value,
 AqlValue mergeParameters(ExpressionContext* expressionContext,
                          aql::functions::VPackFunctionParametersView parameters,
                          char const* funcName, bool recursive) {
+  // scope guard here to free builder capacity in the usage scope, steal in the
+  // end
+  auto* execCtx = dynamic_cast<ExecutorExpressionContext*>(expressionContext);
+  ResourceUsageScope* usageScope =
+      execCtx ? &execCtx->getResourceUsageScope() : nullptr;
+
   size_t const n = parameters.size();
 
   if (n == 0) {
@@ -140,7 +155,10 @@ AqlValue mergeParameters(ExpressionContext* expressionContext,
   AqlValueMaterializer materializer(&vopts);
   VPackSlice initialSlice = materializer.slice(initial);
 
-  VPackBuilder builder;
+  velocypack::SupervisedBuffer supervisedBuffer =
+      usageScope ? velocypack::SupervisedBuffer(usageScope->resourceMonitor())
+                 : velocypack::SupervisedBuffer();
+  VPackBuilder builder(supervisedBuffer);
 
   if (initial.isArray() && n == 1) {
     // special case: a single array parameter
@@ -181,13 +199,20 @@ AqlValue mergeParameters(ExpressionContext* expressionContext,
                                                          funcName);
           return AqlValue(AqlValueHintNull());
         }
-        builder = velocypack::Collection::merge(builder.slice(), it,
-                                                /*mergeObjects*/ recursive,
-                                                /*nullMeansRemove*/ false);
+
+        velocypack::Collection::merge(builder, builder.slice(), it,
+                                      /*mergeObjects*/ recursive,
+                                      /*nullMeansRemove*/ false);
       }
     }
 
-    return AqlValue(builder.slice(), builder.size());
+    // size_t oldCapacity = builder.buffer()->byteSize();
+    // size_t oldByteSize = builder.size();
+    if (usageScope) {
+      usageScope->increase(builder.size());
+    }
+
+    return buildSupervisedAqlValue(builder, *usageScope);
   }
 
   if (!initial.isObject()) {
@@ -208,17 +233,19 @@ AqlValue mergeParameters(ExpressionContext* expressionContext,
 
     AqlValueMaterializer materializer(&vopts);
     VPackSlice slice = materializer.slice(param);
-
-    builder = velocypack::Collection::merge(initialSlice, slice,
-                                            /*mergeObjects*/ recursive,
-                                            /*nullMeansRemove*/ false);
+    velocypack::Collection::merge(builder, initialSlice, slice,
+                                  /*mergeObjects*/ recursive,
+                                  /*nullMeansRemove*/ false);
     initialSlice = builder.slice();
   }
   if (n == 1) {
     // only one parameter. now add original document
     builder.add(initialSlice);
   }
-  return AqlValue(builder.slice(), builder.size());
+  if (usageScope) {
+    usageScope->increase(builder.size());
+  }
+  return buildSupervisedAqlValue(builder, *usageScope);
 }
 
 }  // namespace
